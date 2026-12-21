@@ -29,12 +29,14 @@ function game(bot_){screen_('game');$('new').hidden=!bot_;$('res').hidden=false}
 function connect(){
   if(!location.protocol.startsWith('http')){$('err').textContent='Для входа и онлайна запустите сервер (см. README).';return}
   ws=new WebSocket(location.origin.replace('http','ws'));
-  ws.onopen=()=>{$('err').textContent='';const k=sessionStorage.getItem('tk');if(k)send({t:'resume',token:k})};
+  ws.onopen=()=>{$('err').textContent='';const k=localStorage.getItem('tk');if(k)send({t:'resume',token:k})};
   ws.onclose=()=>{if(online&&!over())finish('Связь с сервером потеряна.');mark('');user=null;who();$('err').textContent='Нет связи с сервером. Подключаемся снова…';setTimeout(connect,3000)};
   ws.onmessage=e=>{const d=JSON.parse(e.data);
-    if(d.t=='auth'){user=d;sessionStorage.setItem('tk',d.token);$('pw').value='';who();if(!$('auth').hidden)screen_('menu')}
-    if(d.t=='relogin'){sessionStorage.removeItem('tk');screen_('auth')}
+    if(d.t=='auth'){user=d;localStorage.setItem('tk',d.token);$('pw').value='';who();if(!$('auth').hidden)screen_('menu')}
+    if(d.t=='loggedout')location.reload();
+    if(d.t=='relogin'){localStorage.removeItem('tk');screen_('auth')}
     if(d.t=='stats')for(const el of document.querySelectorAll('.stats'))el.textContent=`🟢 Сейчас онлайн: ${d.online} · ♟ Партий сыграно: ${d.games}`;
+    window.onSite&&onSite(d);
     if(d.t=='err')$('err').textContent=d.why;
     if(d.t=='start'){mark('');send({t:'cancel'});game(false);online=true;$('opp').textContent='Соперник: '+d.opp;start(d.color,d.tc)}
     if(d.t=='move'&&online&&g.move(d.m)){clk=d.clk;cn=g.history().length;stamp=Date.now();shapes=[];draw()}
@@ -44,7 +46,7 @@ function connect(){
 const auth=t=>{$('err').textContent='';send({t,name:$('nm').value,pass:$('pw').value})};
 $('in').onclick=()=>auth('login');$('reg').onclick=()=>auth('register');
 $('guest').onclick=()=>{who();screen_('menu')};
-$('out').onclick=()=>{sessionStorage.removeItem('tk');location.reload()};
+$('out').onclick=()=>{localStorage.removeItem('tk');if(!user)return location.reload();send({t:'logout'});setTimeout(()=>location.reload(),1500)};
 $('play').onclick=()=>{if(seeking)seek(seeking);game(true);$('opp').textContent='Бот, уровень '+level;$('new').onclick()};
 $('home').onclick=()=>{if(online&&!over()&&!confirm('Выйти и сдаться?'))return;leave();gen++;cancel();if(aw){aw.terminate();aw=null}ended=' ';screen_('menu')};
 screen_('auth');connect();

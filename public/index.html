@@ -35,13 +35,13 @@ button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--a
 <div class="row"><select id="side" aria-label="Ваш цвет"><option value="w">Играю белыми</option><option value="b">Играю чёрными</option></select><button id="new">Новая партия</button></div>
 <div class="row"><button id="flip">Перевернуть</button></div>
 <div id="mv"></div></aside></main>
-<script src="chess.js"></script><script src="engine.js"></script><script>
+<script src="chess.js"></script><script>
 const $=id=>document.getElementById(id),F='abcdefgh';
 const NAMES={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
 // уровень: [Skill Level, глубина]
 const LV=[[0,1],[2,2],[4,3],[6,4],[9,6],[11,8],[14,10],[17,13],[20,18]];
 let g=new Chess(),me='w',flip=false,level=3,sel=null,shapes=[],worker=null,job=null,pcs=[],down=null,right=null;
-const url=URL.createObjectURL(new Blob([SF_SRC],{type:'text/javascript'}));
+const url='sf.js';
 function boot(){
   worker=new Worker(url);
   worker.onmessage=e=>{const m=String(e.data).match(/^bestmove (\w\d)(\w\d)(\w)?/);if(!m||!job)return;const j=job;job=null;j({from:m[1],to:m[2],promotion:m[3]})};
@@ -132,4 +132,4 @@ for(let i=1;i<=9;i++){const b=document.createElement('button');b.textContent=i;i
 $('new').onclick=reset;$('side').onchange=reset;
 $('flip').onclick=()=>{flip=!flip;draw()};
 boot();draw();
-</script><script src="extra.js"></script><script src="ui.js"></script><script src="polish.js"></script><script src="puzzles.js"></script><script src="daily.js"></script></body></html>
+</script><script src="extra.js"></script><script src="ui.js"></script><script src="polish.js"></script><script src="puzzles.js"></script><script src="daily.js"></script><script src="site.js"></script></body></html>

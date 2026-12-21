@@ -10,15 +10,16 @@ async function save(...keys){
   for(const k of keys)await put('user:'+k,users.get(k));
 }
 const SF=path.join(__dirname,'stats.json');let games=0;try{games=JSON.parse(fs.readFileSync(SF)).games||0}catch(e){}
-const TC=['1+0','2+0','3+0','3+2','5+0','5+2','10+0'],queue={},tokens=new Map();
-const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css'};
+const TC=['1+0','2+0','3+0','3+2','5+0','5+2','10+0'],queue={};
+const sha=t=>crypto.createHash('sha256').update(String(t)).digest('hex');
+const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css','.wasm':'application/wasm'};
 const server=http.createServer((q,r)=>{
   const f=path.basename(q.url.split('?')[0])||'index.html';
   fs.readFile(path.join(__dirname,'public',f),(e,d)=>{if(e){r.writeHead(404);return r.end()}r.writeHead(200,{'Content-Type':MIME[path.extname(f)]||'text/plain; charset=utf-8'});r.end(d)});
 });
 const send=(ws,o)=>ws&&ws.readyState==1&&ws.send(JSON.stringify(o));
 const hash=(p,salt)=>new Promise((ok,no)=>crypto.scrypt(p,salt,32,(e,k)=>e?no(e):ok(k.toString('hex'))));
-function login(ws,key){const u=users.get(key),token=crypto.randomBytes(24).toString('hex');tokens.set(token,key);ws.key=key;send(ws,{t:'auth',name:u.name,rating:u.rating,token})}
+function login(ws,key){const u=users.get(key),token=crypto.randomBytes(24).toString('hex');u.tokens=[...(u.tokens||[]),sha(token)].slice(-5);save(key).catch(e=>console.error('БД:',e.message));ws.key=key;ws.th=sha(token);send(ws,{t:'auth',name:u.name,rating:u.rating,token})}
 const unqueue=ws=>{for(const k in queue)if(queue[k]==ws)delete queue[k]};
 function arm(G){const c=G.chess.turn();G.timer=setTimeout(()=>end(G,c=='w'?'b':'w','Время вышло'),Math.max(0,G.clk[c]))}
 function end(G,winner,why){
@@ -26,13 +27,15 @@ function end(G,winner,why){
   if(G.n<2&&!G.chess.game_over()){for(const c of ['w','b']){send(G.p[c],{t:'end',why:'Партия отменена: оба игрока ещё не сделали ход. Рейтинг не изменён.',rating:users.get(G.p[c].key).rating});G.p[c].game=null}return}
   const w=users.get(G.p.w.key),b=users.get(G.p.b.key),s=winner=='w'?1:winner=='b'?0:.5;
   games++;if(pool)put('games',games).catch(e=>console.error('БД:',e.message));else fs.writeFileSync(SF,JSON.stringify({games}));
-  const d=Math.round(32*(s-1/(1+10**((b.rating-w.rating)/400))));w.rating+=d;b.rating-=d;save(G.p.w.key,G.p.b.key).catch(e=>console.error('БД:',e.message));
+  const d=Math.round(32*(s-1/(1+10**((b.rating-w.rating)/400))));w.rating+=d;b.rating-=d;
+  for(const [u,o,c] of [[w,b,'w'],[b,w,'b']]){const r=!winner?'d':winner==c?'w':'l';u[r]=(u[r]||0)+1;
+    u.games=[{c,opp:o.name,res:{w:'Победа',l:'Поражение',d:'Ничья'}[r],tc:G.tc,san:G.chess.history()},...(u.games||[])].slice(0,30)}save(G.p.w.key,G.p.b.key).catch(e=>console.error('БД:',e.message));
   for(const c of ['w','b']){const res=!winner?'Ничья':winner==c?'Вы победили':'Вы проиграли';
     send(G.p[c],{t:'end',why:`${why}. ${res}.`,rating:users.get(G.p[c].key).rating});G.p[c].game=null}
 }
 function match(a,b,tc){
   const [m,i]=tc.split('+').map(Number),[w,bl]=Math.random()<.5?[a,b]:[b,a];
-  const G={chess:new Chess(),p:{w,b:bl},clk:{w:m*60000,b:m*60000},inc:i*1000,n:0,stamp:Date.now()};
+  const G={tc,chess:new Chess(),p:{w,b:bl},clk:{w:m*60000,b:m*60000},inc:i*1000,n:0,stamp:Date.now()};
   for(const c of ['w','b']){const ws=G.p[c],o=users.get(G.p[c=='w'?'b':'w'].key);ws.game=G;ws.color=c;send(ws,{t:'start',color:c,tc,opp:`${o.name} (${o.rating})`})}
   G.timer=setTimeout(()=>end(G,null,'Партия не началась'),60000);
 }
@@ -52,9 +55,12 @@ wss.on('connection',ws=>{
         if(u&&h==u.h)login(ws,key);else{await new Promise(r=>setTimeout(r,1000));send(ws,{t:'err',why:'Неверный ник или пароль.'})}}
       busy=false;return;
     }
-    if(d.t=='resume'){const k=tokens.get(d.token),u=users.get(k);if(!u)return send(ws,{t:'relogin'});ws.key=k;return send(ws,{t:'auth',name:u.name,rating:u.rating,token:d.token})}
+    if(d.t=='resume'){const th=sha(d.token),f=[...users].find(([,x])=>(x.tokens||[]).includes(th));if(!f)return send(ws,{t:'relogin'});const [k,u]=f;ws.key=k;ws.th=th;return send(ws,{t:'auth',name:u.name,rating:u.rating,token:d.token})}
     if(!ws.key)return;
+    if(d.t=='logout'){const u=users.get(ws.key);u.tokens=(u.tokens||[]).filter(x=>x!=ws.th);await save(ws.key);return send(ws,{t:'loggedout'})}
     const G=ws.game;
+    if(d.t=='profile'){const u=users.get(ws.key);return send(ws,{t:'profile',me:{name:u.name,rating:u.rating,w:u.w||0,l:u.l||0,d:u.d||0,games:u.games||[]}})}
+    if(d.t=='top')return send(ws,{t:'top',list:[...users.values()].sort((a,b)=>b.rating-a.rating).slice(0,20).map(u=>({name:u.name,rating:u.rating}))});
     if(d.t=='seek'&&!G&&TC.includes(d.tc)){unqueue(ws);const o=queue[d.tc];
       if(o&&o.readyState==1&&o.key!=ws.key){unqueue(o);match(o,ws,d.tc)}else queue[d.tc]=ws}
     if(d.t=='cancel')unqueue(ws);
