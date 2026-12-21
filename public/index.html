@@ -1,0 +1,135 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ro.chess</title>
+<link rel="stylesheet" href="pieces.css"><style>
+:root{--bg:#1f2428;--panel:#2b3237;--text:#e8ecee;--mute:#96a3ab;--accent:#5b9bd5;--light:#dee3e6;--dark:#788f9e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Noto Sans",system-ui,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:20px;justify-content:center;padding:16px}
+.col{width:min(94vw,88vh,640px)}h1{margin:0 0 8px;font-size:22px}
+#board{position:relative;width:100%;aspect-ratio:1;touch-action:none;user-select:none}
+#sq,#ps,#ar{position:absolute;inset:0;width:100%;height:100%}
+#sq{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr)}
+#sq div{position:relative;background:var(--light)}#sq .d{background:var(--dark)}
+#sq .last{box-shadow:inset 0 0 0 99px #cdd2506e}#sq .sel{box-shadow:inset 0 0 0 99px #14551e80}
+#sq .check{background:radial-gradient(circle,#f00 15%,#e7000080 45%,transparent 72%),#c99}
+#sq .to:after{content:"";position:absolute;inset:36%;border-radius:50%;background:#14551e80}
+#sq .to.cap:after{inset:3%;background:none;border:5px solid #14551e80}
+#sq span{position:absolute;left:3px;bottom:0;font-size:11px;color:#34454f}#sq b{position:absolute;right:3px;top:0;font-size:11px;color:#34454f}
+.cg-wrap{pointer-events:none}
+.cg-wrap piece{position:absolute;left:0;top:0;width:12.5%;height:12.5%;background-size:cover;transition:transform .2s ease}
+.cg-wrap piece.drag{transition:none;z-index:5}
+#ar{pointer-events:none;z-index:6;opacity:.75}
+aside{width:min(94vw,300px);background:var(--panel);border-radius:6px;padding:14px;align-self:start}
+button,select{font:inherit;color:var(--text);background:#3a444b;border:1px solid #4a565e;border-radius:4px;padding:7px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+#lv{display:grid;grid-template-columns:repeat(9,1fr);gap:3px}#lv button{padding:6px 0}#lv .on{background:var(--accent);color:#000}
+#st{font-weight:700;min-height:44px}
+#mv{display:grid;grid-template-columns:36px 1fr 1fr;max-height:240px;overflow:auto;align-content:start}#mv i{color:var(--mute);font-style:normal}
+#pr{display:none;position:absolute;inset:0;background:#0009;z-index:9;align-items:center;justify-content:center;gap:8px}
+#pr button{font-size:44px;width:70px}
+@media(prefers-reduced-motion:reduce){.cg-wrap piece{transition:none}}
+</style></head><body><main>
+<div class="col"><h1>Ro.chess</h1><div id="board"><div id="sq"></div><div id="ps" class="cg-wrap"></div>
+<svg id="ar" viewBox="0 0 8 8"></svg><div id="pr"></div></div></div>
+<aside><div id="st" role="status"></div>
+<div>Уровень Stockfish</div><div id="lv"></div>
+<div class="row"><select id="side" aria-label="Ваш цвет"><option value="w">Играю белыми</option><option value="b">Играю чёрными</option></select><button id="new">Новая партия</button></div>
+<div class="row"><button id="flip">Перевернуть</button></div>
+<div id="mv"></div></aside></main>
+<script src="chess.js"></script><script src="engine.js"></script><script>
+const $=id=>document.getElementById(id),F='abcdefgh';
+const NAMES={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
+// уровень: [Skill Level, глубина]
+const LV=[[0,1],[2,2],[4,3],[6,4],[9,6],[11,8],[14,10],[17,13],[20,18]];
+let g=new Chess(),me='w',flip=false,level=3,sel=null,shapes=[],worker=null,job=null,pcs=[],down=null,right=null;
+const url=URL.createObjectURL(new Blob([SF_SRC],{type:'text/javascript'}));
+function boot(){
+  worker=new Worker(url);
+  worker.onmessage=e=>{const m=String(e.data).match(/^bestmove (\w\d)(\w\d)(\w)?/);if(!m||!job)return;const j=job;job=null;j({from:m[1],to:m[2],promotion:m[3]})};
+  worker.onerror=()=>{$('st').textContent='Движок не запустился. Откройте игру в свежем Chrome или Firefox.'};
+  worker.postMessage('uci');
+}
+function cancel(){if(job){worker.terminate();job=null;boot()}}
+function ask([skill,depth],cb){job=cb;
+  worker.postMessage('setoption name Skill Level value '+skill);
+  worker.postMessage('position fen '+g.fen());
+  worker.postMessage('go depth '+depth+' movetime 1000');}
+const xy=s=>{let x=F.indexOf(s[0]),y=8-s[1];return flip?[7-x,7-y]:[x,y]};
+function sqAt(e){const r=$('board').getBoundingClientRect();let x=Math.floor((e.clientX-r.left)/r.width*8),y=Math.floor((e.clientY-r.top)/r.height*8);
+  if(x<0||x>7||y<0||y>7)return null;if(flip){x=7-x;y=7-y}return F[x]+(8-y)}
+const place=(p)=>{const[x,y]=xy(p.sq);p.el.style.transform=`translate(${x*100}%,${y*100}%)`};
+function pieces(){
+  const want=[];g.board().forEach((r,y)=>r.forEach((c,x)=>c&&want.push({sq:F[x]+(8-y),k:c.color+c.type,c})));
+  const old=new Set(pcs),next=[];
+  const take=(w,p)=>{old.delete(p);p.sq=w.sq;next.push(p);w.done=1};
+  want.forEach(w=>{const p=[...old].find(p=>p.k==w.k&&p.sq==w.sq);if(p)take(w,p)});
+  want.filter(w=>!w.done).forEach(w=>{let p=[...old].find(p=>p.k==w.k);
+    if(!p){const el=document.createElement('piece');el.className=NAMES[w.c.type]+' '+(w.c.color=='w'?'white':'black');$('ps').append(el);p={el,k:w.k}}
+    take(w,p)});
+  old.forEach(p=>p.el.remove());pcs=next;pcs.forEach(place);
+}
+function draw(){
+  const h=g.history({verbose:true}),last=h[h.length-1],moves=sel?g.moves({square:sel,verbose:true}):[];
+  $('sq').innerHTML='';
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const s=flip?F[7-x]+(y+1):F[x]+(8-y),d=document.createElement('div'),c=g.get(s),m=moves.find(m=>m.to==s);
+    if((x+y)%2)d.classList.add('d');
+    if(last&&(last.from==s||last.to==s))d.classList.add('last');
+    if(sel==s)d.classList.add('sel');
+    if(m){d.classList.add('to');if(c)d.classList.add('cap')}
+    if(g.in_check()&&c&&c.type=='k'&&c.color==g.turn())d.classList.add('check');
+    if(x==0)d.innerHTML+=`<b style="left:3px;right:auto">${s[1]}</b>`;
+    if(y==7)d.innerHTML+=`<span style="left:auto;right:3px">${s[0]}</span>`;
+    $('sq').append(d);
+  }
+  pieces();arrows();
+  const t=g.turn()=='w'?'белых':'чёрных';
+  $('st').textContent=g.in_checkmate()?(g.turn()==me?'Мат. Победил Stockfish.':'Мат. Вы победили!'):g.in_stalemate()?'Пат. Ничья.':g.in_threefold_repetition()?'Ничья: троекратное повторение.':g.in_draw()?'Ничья.':(g.turn()==me?'Ваш ход':'Stockfish думает…')+(g.in_check()?' (шах '+(g.turn()=='w'?'белым':'чёрным')+')':'');
+  const hs=g.history();$('mv').innerHTML=hs.map((m,i)=>(i%2?'':`<i>${i/2+1}.</i>`)+`<span>${m}</span>`).join('');$('mv').scrollTop=1e6;
+}
+function arrows(){
+  const c=p=>xy(p).map(v=>v+.5);
+  $('ar').innerHTML=shapes.map(a=>{
+    const col=a.color||'#15781b',[x,y]=c(a.from),[u,v]=c(a.to);
+    if(a.from==a.to)return `<circle cx="${x}" cy="${y}" r=".45" fill="none" stroke="${col}" stroke-width=".08"/>`;
+    const n=Math.atan2(v-y,u-x),L=Math.hypot(u-x,v-y)-.35,deg=n*180/Math.PI;
+    return `<g transform="translate(${x} ${y}) rotate(${deg})" fill="${col}"><rect x=".25" y="-.09" width="${L-.25}" height=".18"/><path d="M${L} -.28L${L+.35} 0L${L} .28Z"/></g>`}).join('');
+}
+let over=()=>g.game_over();
+function bot(){if(over()||g.turn()==me)return;setTimeout(()=>{if(job||over()||g.turn()==me)return;ask(LV[level-1],m=>{g.move(m);draw()})},300)}
+function play(from,to,promo){
+  const m=g.moves({square:from,verbose:true}).find(m=>m.to==to);if(!m)return false;
+  if(m.flags.includes('p')&&!promo){const b=$('pr');b.style.display='flex';b.innerHTML='';
+    for(const[t,ch]of[['q','♛'],['r','♜'],['b','♝'],['n','♞']]){const e=document.createElement('button');e.textContent=ch;e.onclick=()=>{b.style.display='none';play(from,to,t)};b.append(e)}
+    sel=null;draw();return true}
+  cancel();g.move({from,to,promotion:promo});sel=null;shapes=[];draw();bot();return true;
+}
+const B=$('board');
+B.oncontextmenu=e=>e.preventDefault();
+B.onpointerdown=e=>{
+  if($('pr').contains(e.target))return;
+  const s=sqAt(e);if(!s)return;
+  if(e.button==2){right=s;return}
+  shapes=[];
+  if(sel&&sel!=s&&g.turn()==me&&play(sel,s))return;
+  const c=g.get(s);
+  if(c&&c.color==me&&g.turn()==me&&!over()){const again=sel==s;sel=s;draw();down={s,again,p:pcs.find(p=>p.sq==s),x:e.clientX,y:e.clientY};B.setPointerCapture(e.pointerId)}
+  else{sel=null;draw()}
+};
+B.onpointermove=e=>{if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)<4&&!down.moved)return;down.moved=true;
+  const r=B.getBoundingClientRect(),w=r.width/8;down.p.el.classList.add('drag');
+  down.p.el.style.transform=`translate(${e.clientX-r.left-w/2}px,${e.clientY-r.top-w/2}px)`};
+B.onpointerup=e=>{
+  const s=sqAt(e);
+  if(e.button==2){if(right&&s){const i=shapes.findIndex(a=>a.from==right&&a.to==s);i<0?shapes.push({from:right,to:s}):shapes.splice(i,1);arrows()}right=null;return}
+  if(!down)return;const d=down;down=null;d.p.el.classList.remove('drag');
+  if(s&&s!=d.s&&play(d.s,s))return;
+  if(d.again&&!d.moved)sel=null;
+  draw();
+};
+function reset(){cancel();g=new Chess();me=$('side').value;flip=me=='b';sel=shapes=[];$('pr').style.display='none';draw();bot()}
+for(let i=1;i<=9;i++){const b=document.createElement('button');b.textContent=i;if(i==level)b.className='on';
+  b.onclick=()=>{level=i;[...$('lv').children].forEach(x=>x.className=x==b?'on':'')};$('lv').append(b)}
+$('new').onclick=reset;$('side').onchange=reset;
+$('flip').onclick=()=>{flip=!flip;draw()};
+boot();draw();
+</script><script src="extra.js"></script><script src="ui.js"></script></body></html>
