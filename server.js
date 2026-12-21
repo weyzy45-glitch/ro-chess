@@ -2,7 +2,14 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const {WebSocketServer}=require('ws'),{Chess}=require('chess.js');
 const DB=path.join(__dirname,'users.json');
 const users=new Map(fs.existsSync(DB)?Object.entries(JSON.parse(fs.readFileSync(DB))):[]);
-const save=()=>fs.writeFileSync(DB,JSON.stringify(Object.fromEntries(users)));
+let pool=null;
+if(process.env.DATABASE_URL){const {Pool}=require('pg');pool=new Pool({connectionString:process.env.DATABASE_URL,max:3});pool.on('error',e=>console.error('БД:',e.message))}
+const put=(k,v)=>pool.query('insert into kv(k,v) values($1,$2) on conflict(k) do update set v=excluded.v',[k,JSON.stringify(v)]);
+async function save(...keys){
+  if(!pool)return fs.writeFileSync(DB,JSON.stringify(Object.fromEntries(users)));
+  for(const k of keys)await put('user:'+k,users.get(k));
+}
+const SF=path.join(__dirname,'stats.json');let games=0;try{games=JSON.parse(fs.readFileSync(SF)).games||0}catch(e){}
 const TC=['1+0','2+0','3+0','3+2','5+0','5+2','10+0'],queue={},tokens=new Map();
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css'};
 const server=http.createServer((q,r)=>{
@@ -16,8 +23,10 @@ const unqueue=ws=>{for(const k in queue)if(queue[k]==ws)delete queue[k]};
 function arm(G){const c=G.chess.turn();G.timer=setTimeout(()=>end(G,c=='w'?'b':'w','Время вышло'),Math.max(0,G.clk[c]))}
 function end(G,winner,why){
   if(G.done)return;G.done=true;clearTimeout(G.timer);
+  if(G.n<2&&!G.chess.game_over()){for(const c of ['w','b']){send(G.p[c],{t:'end',why:'Партия отменена: оба игрока ещё не сделали ход. Рейтинг не изменён.',rating:users.get(G.p[c].key).rating});G.p[c].game=null}return}
   const w=users.get(G.p.w.key),b=users.get(G.p.b.key),s=winner=='w'?1:winner=='b'?0:.5;
-  const d=Math.round(32*(s-1/(1+10**((b.rating-w.rating)/400))));w.rating+=d;b.rating-=d;save();
+  games++;if(pool)put('games',games).catch(e=>console.error('БД:',e.message));else fs.writeFileSync(SF,JSON.stringify({games}));
+  const d=Math.round(32*(s-1/(1+10**((b.rating-w.rating)/400))));w.rating+=d;b.rating-=d;save(G.p.w.key,G.p.b.key).catch(e=>console.error('БД:',e.message));
   for(const c of ['w','b']){const res=!winner?'Ничья':winner==c?'Вы победили':'Вы проиграли';
     send(G.p[c],{t:'end',why:`${why}. ${res}.`,rating:users.get(G.p[c].key).rating});G.p[c].game=null}
 }
@@ -37,11 +46,13 @@ wss.on('connection',ws=>{
       const name=String(d.name||'').trim(),pass=String(d.pass||''),key=name.toLowerCase();
       if(!/^[\p{L}\p{N}_-]{3,16}$/u.test(name)||pass.length<6||pass.length>64)send(ws,{t:'err',why:'Ник: 3–16 букв или цифр. Пароль: от 6 символов.'});
       else if(d.t=='register'){const salt=crypto.randomBytes(16).toString('hex'),h=await hash(pass,salt);
-        if(users.has(key))send(ws,{t:'err',why:'Этот ник занят.'});else{users.set(key,{name,salt,h,rating:1200});save();login(ws,key)}}
+        if(users.has(key))send(ws,{t:'err',why:'Этот ник занят.'});else{users.set(key,{name,salt,h,rating:1200});
+          try{await save(key);login(ws,key)}catch(e){users.delete(key);console.error('БД:',e.message);send(ws,{t:'err',why:'Не удалось сохранить аккаунт. Попробуйте позже.'})}}}
       else{const u=users.get(key),h=await hash(pass,u?u.salt:'x');
         if(u&&h==u.h)login(ws,key);else{await new Promise(r=>setTimeout(r,1000));send(ws,{t:'err',why:'Неверный ник или пароль.'})}}
       busy=false;return;
     }
+    if(d.t=='resume'){const k=tokens.get(d.token),u=users.get(k);if(!u)return send(ws,{t:'relogin'});ws.key=k;return send(ws,{t:'auth',name:u.name,rating:u.rating,token:d.token})}
     if(!ws.key)return;
     const G=ws.game;
     if(d.t=='seek'&&!G&&TC.includes(d.tc)){unqueue(ws);const o=queue[d.tc];
@@ -61,4 +72,16 @@ wss.on('connection',ws=>{
   }catch(e){busy=false}});
   ws.on('close',()=>{unqueue(ws);if(ws.game)end(ws.game,ws.color=='w'?'b':'w','Соперник отключился')});
 });
-server.listen(process.env.PORT||3000,()=>console.log('Ro.chess: http://localhost:'+(process.env.PORT||3000)));
+setInterval(()=>wss.clients.forEach(c=>{if(c.dead)return c.terminate();c.dead=true;c.ping()}),30000);
+wss.on('connection',c=>c.on('pong',()=>c.dead=false));
+const stats=()=>({t:'stats',online:wss.clients.size,games});
+const broadcast=()=>wss.clients.forEach(c=>send(c,stats()));
+setInterval(broadcast,5000);
+wss.on('connection',c=>broadcast());
+(async()=>{
+  if(pool){await pool.query('create table if not exists kv(k text primary key,v jsonb not null)');
+    for(const {k,v} of (await pool.query('select k,v from kv')).rows){if(k=='games')games=v;else users.set(k.slice(5),v)}
+    console.log('База подключена, аккаунтов:',users.size)}
+  else console.log('DATABASE_URL не задан: данные в файлах');
+  server.listen(process.env.PORT||3000,()=>console.log('Ro.chess: http://localhost:'+(process.env.PORT||3000)));
+})().catch(e=>{console.error('Не удалось подключить базу:',e.message);process.exit(1)});
