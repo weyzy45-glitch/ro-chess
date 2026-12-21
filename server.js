@@ -56,11 +56,13 @@ wss.on('connection',ws=>{
       busy=false;return;
     }
     if(d.t=='resume'){const th=sha(d.token),f=[...users].find(([,x])=>(x.tokens||[]).includes(th));if(!f)return send(ws,{t:'relogin'});const [k,u]=f;ws.key=k;ws.th=th;return send(ws,{t:'auth',name:u.name,rating:u.rating,token:d.token})}
+    if(d.t=='top'){const on=new Set([...wss.clients].map(c=>c.key));
+      const all=[...users].sort((a,b)=>b[1].rating-a[1].rating).map(([k,u],i)=>({n:i+1,k,name:u.name,rating:u.rating,games:(u.w||0)+(u.l||0)+(u.d||0),on:on.has(k)}));
+      return send(ws,{t:'top',db:!!pool,list:all.filter(u=>u.n<=50||u.k==ws.key).map(({k,...u})=>u)})}
     if(!ws.key)return;
     if(d.t=='logout'){const u=users.get(ws.key);u.tokens=(u.tokens||[]).filter(x=>x!=ws.th);await save(ws.key);return send(ws,{t:'loggedout'})}
     const G=ws.game;
     if(d.t=='profile'){const u=users.get(ws.key);return send(ws,{t:'profile',me:{name:u.name,rating:u.rating,w:u.w||0,l:u.l||0,d:u.d||0,games:u.games||[]}})}
-    if(d.t=='top')return send(ws,{t:'top',list:[...users.values()].sort((a,b)=>b.rating-a.rating).slice(0,20).map(u=>({name:u.name,rating:u.rating}))});
     if(d.t=='seek'&&!G&&TC.includes(d.tc)){unqueue(ws);const o=queue[d.tc];
       if(o&&o.readyState==1&&o.key!=ws.key){unqueue(o);match(o,ws,d.tc)}else queue[d.tc]=ws}
     if(d.t=='cancel')unqueue(ws);

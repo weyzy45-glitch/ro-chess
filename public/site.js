@@ -11,7 +11,7 @@ const PAGES={'Играть':cards[0],'Боты':$('bots'),'Задачи':cards[c
 cards[0].insertAdjacentHTML('beforebegin','<nav id="tabs"></nav>');
 function tab(n){for(const k in PAGES)PAGES[k].hidden=k!=n;for(const b of $('tabs').children)b.className=b.textContent==n?'on':'';
   if(n=='Профиль'){$('prof').textContent=user?'Загрузка…':'Войдите, чтобы увидеть профиль.';if(user)send({t:'profile'})}
-  if(n=='Лидеры'){$('top').textContent=user?'Загрузка…':'Войдите, чтобы увидеть лидеров.';if(user)send({t:'top'})}}
+  if(n=='Лидеры'){$('top').textContent='Загрузка…';send({t:'top'})}}
 for(const n in PAGES){const b=document.createElement('button');b.textContent=n;b.onclick=()=>tab(n);$('tabs').append(b)}
 tab('Играть');
 const el=(tag,text,to)=>{const e=document.createElement(tag);e.textContent=text;to.append(e);return e};
