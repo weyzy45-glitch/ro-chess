@@ -73,7 +73,7 @@ wss.on('connection',ws=>{
   ws.on('message',async raw=>{if(++cnt>30)return;try{
     const d=JSON.parse(raw);
     if(d.t=='check'){const n=String(d.name||'').trim().toLowerCase();return send(ws,{t:'avail',name:d.name,ok:/^[\p{L}\p{N}_-]{3,16}$/u.test(n)&&!users.has(n)})}
-    if(d.t=='top'){const cat=['all',...CATS].includes(d.cat)?d.cat:'all',lim=[10,50,100].includes(d.limit)?d.limit:500,q=String(d.q||'').trim().toLowerCase(),on=new Set([...wss.clients].map(c=>c.key));
+    if(d.t=='top'){const cat=['all',...CATS].includes(d.cat)?d.cat:'all',lim=100,q=String(d.q||'').trim().toLowerCase(),on=new Set([...wss.clients].map(c=>c.key));
       const all=ranked(cat).map(([k,u],i)=>row(k,u,cat,i+1,on.has(k))),list=(q?all.filter(r=>r.name.toLowerCase().includes(q)):all);
       return send(ws,{t:'top',cat,db:!!pool,total:all.length,list:list.slice(0,lim)})}
     if(d.t=='user'){const k=String(d.name||'').toLowerCase(),u=users.get(k);if(!u)return send(ws,{t:'user',u:null});const own=ws.key==k;
@@ -100,10 +100,14 @@ wss.on('connection',ws=>{
     if(!G)return;
     const other=ws.color=='w'?'b':'w';
     if(d.t=='end')end(G,other,'resign');
+    if(d.t=='draw'&&!G.offer){G.offer=ws.color;send(G.p[other],{t:'draw'})}
+    if(d.t=='drawno'&&G.offer==other){G.offer=null;send(G.p[other],{t:'drawno'})}
+    if(d.t=='drawok'&&G.offer==other)end(G,null,'agreed');
     if(d.t=='move'&&G.chess.turn()==ws.color){
       const now=Date.now(),used=G.n?now-G.stamp:0;
       if(used>=G.clk[ws.color])return end(G,other,'time');
       if(!G.chess.move(d.m))return;
+      if(G.offer){G.offer=null;send(G.p.w,{t:'drawx'});send(G.p.b,{t:'drawx'})}
       clearTimeout(G.timer);G.clk[ws.color]-=used;if(G.n)G.clk[ws.color]+=G.inc;G.n++;G.stamp=now;
       send(G.p[other],{t:'move',m:d.m,clk:G.clk});send(ws,{t:'clk',clk:G.clk});
       if(G.chess.game_over()){const mate=G.chess.in_checkmate();end(G,mate?ws.color:null,mate?'mate':'draw')}else arm(G);

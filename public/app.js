@@ -5,6 +5,7 @@ const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`,esc=s=>String(s).repla
 const num=n=>Number(n).toLocaleString(LANG=='en'?'en-US':'ru-RU').replace(/\u00a0/g,' ');
 const hue=s=>{let h=0;for(const c of String(s))h=(h*31+c.charCodeAt(0))%360;return h};
 const avatar=(n,cls='')=>`<span class="av ${cls}" style="background:hsl(${hue(n)} 38% 38%)">${esc((n||'?')[0].toUpperCase())}</span>`;
+const pv=on=>on?`<abbr class="pv" data-act="pvtip" title="${t('provTip')}">?</abbr>`:'';
 const badge=ti=>ti?`<span class="tb ${ti}">${ti}</span>`:'';
 const GROUPS=[['bullet','bullet',['1+0','2+0']],['blitz','bolt',['3+0','3+2','5+0','5+2']],['rapid','clock',['10+0','10+5']]];
 const catOf=tc=>{const[m,i]=tc.split('+').map(Number),x=m*60+40*i;return x<180?'bullet':x<480?'blitz':'rapid'};
@@ -31,7 +32,7 @@ function onMsg(d){
   else if(d.t=='start'){Search.stop();Game.startOnline(d)}
   else if(d.t=='move')Game.remoteMove(d);
   else if(d.t=='clk')Game.syncClk(d.clk);
-  else if(d.t=='end')Game.finish(d);
+  else if(d.t=='end')Game.finish(d);else if(d.t=='draw')Game.drawAsk();else if(d.t=='drawno'){Game.offered=false;toast(t('drawNo'))}else if(d.t=='drawx'){Game.offered=false;const e=$('#dr');if(e)e.innerHTML=''}
   else if(d.t=='top')Leaders.data(d);
   else if(d.t=='user')Profile.data(d.u);
 }
@@ -39,13 +40,13 @@ function onMsg(d){
 function hdr(){const nav=[['home','home'],['bots','bots'],['puzzles','puzzles'],['profile','profile'],['leaders','leaders']];
   $('#hd').innerHTML=`<div class="logo" data-act="nav" data-v="home"><i>♜</i><span>Ro.chess</span></div><nav class="nav">${nav.map(([v,k])=>`<button data-act="nav" data-v="${v}" class="${S.view==v?'on':''}">${t(k)}</button>`).join('')}</nav>
   <div class="hr"><select class="sel" id="lang" aria-label="Language"><option value="ru">RU</option><option value="uk">UK</option><option value="en">EN</option></select>
-  ${S.user?`<div class="chip" data-act="nav" data-v="profile">${avatar(S.user.name)}<span>${badge(S.user.title)}${esc(S.user.name)}</span></div><button class="btn sm" data-act="logout">${t('logout')}</button>`:`<button class="btn pri sm" data-act="auth" data-m="login">${t('login')}</button>`}</div>`;
+  ${S.user?`<div class="chip" data-act="nav" data-v="profile">${avatar(S.user.name)}<span>${badge(S.user.title)}${esc(S.user.name)}</span></div><button class="btn sm" data-act="logout">${t('logout')}</button>`:`<button class="btn sm" data-act="auth" data-m="register">${t('register')}</button><button class="btn pri sm" data-act="auth" data-m="login">${t('login')}</button>`}</div>`;
   $('#lang').value=LANG;$('#lang').onchange=e=>{LANG=e.target.value;localStorage.lang=LANG;document.documentElement.lang=LANG;hdr();go(S.view)}}
 function paintStats(){const s=S.stats;$$('[data-st]').forEach(e=>e.textContent=num(s[e.dataset.st]))}
 function go(v,arg){S.view=v;Ana.stop();if(v!='game'){Game.leave()}hdr();const V=$('#view');V.className='';scrollTo(0,0);
   ({home:Home,bots:Bots,puzzles:Puzzles,profile:Profile,leaders:Leaders,analysis:Review}[v]).show(V,arg);paintStats()}
 document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(!a)return;const x=ACT[a.dataset.act];if(x)x(a,e)});
-const ACT={nav:a=>go(a.dataset.v),auth:a=>Auth.open(a.dataset.m),logout:()=>{localStorage.removeItem('tk');send({t:'logout'});setTimeout(()=>location.reload(),1200)},
+const ACT={pvtip:()=>toast(t('provTip')),nav:a=>go(a.dataset.v),auth:a=>Auth.open(a.dataset.m),logout:()=>{localStorage.removeItem('tk');send({t:'logout'});setTimeout(()=>location.reload(),1200)},
   seek:a=>Search.start(a.dataset.tc),quick:()=>Search.start(store.get('lastTc')||'5+0'),puzzle:a=>Puzzle.open(+a.dataset.n,today(),true)};
 /* ---------- главная ---------- */
 const Home={show(V){const pz=PUZZLES[1][today()%PUZZLES[1].length],done=(store.get('pz')||{}).m1==today();
@@ -84,25 +85,25 @@ const Search={tc:null,t0:0,iv:null,
     $('#sc').onclick=()=>{send({t:'cancel'});this.stop()};clearInterval(this.iv);this.iv=setInterval(()=>{const s=Math.floor((Date.now()-this.t0)/1000),e=$('#st');if(e)e.textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`},500)},
   stop(){clearInterval(this.iv);this.tc=null;closeOv()}};
 /* ---------- партия ---------- */
-const LVL=[1,2,3,4,5,6];
+const LVL=[1,2,3,4,5,6,7,8];
 const Game={mode:null,g:null,me:'w',tc:null,inc:0,clk:{w:0,b:0},stamp:0,ended:null,opp:{},lv:0,gen:0,timer:null,sure:0,busy:false,pz:null,
   leave(){this.gen++;clearInterval(this.timer);Eng.stop();Ana.stop();this.mode=null;this.ended=null},
   template(side){return`<div class="game"><div class="gcol"><div class="pbar" id="pt"></div><div class="bd" id="board"><div id="sq"></div><div id="ps" class="cg-wrap"></div><svg id="ar" viewBox="0 0 8 8"></svg><div id="pr"></div><div id="rs" hidden></div></div><div class="pbar" id="pb"></div></div><aside class="gside">${side}</aside></div>`},
-  bars(){const o=this.opp,me=S.user,top=Bd.flip?'w':'b',mk=(c)=>{const mine=c==this.me,nm=mine?(me?me.name:t('you')):(o.name||'');const ti=mine?(me&&this.mode=='online'?me.title:''):o.title,r=mine?this.myRating:(o.rating?(o.rating.r+(o.rating.p?'?':'')):'');
+  bars(){const o=this.opp,me=S.user,top=Bd.flip?'w':'b',mk=(c)=>{const mine=c==this.me,nm=mine?(me?me.name:t('you')):(o.name||'');const ti=mine?(me&&this.mode=='online'?me.title:''):o.title,r=mine?this.myRating:(o.rating?o.rating.r+pv(o.rating.p):'');
       return`${avatar(nm)}<div class="pn"><b>${badge(ti)}${esc(nm)}</b><small>${r?t('rating')+' '+r:''}${this.cap(c)}</small></div><div class="clk" id="clk-${c}"></div>`};
     if(this.mode=='puzzle'||this.mode=='analysis'){$('#pt').hidden=$('#pb').hidden=true;return}$('#pt').innerHTML=mk(top);$('#pb').innerHTML=mk(top=='w'?'b':'w');this.clocks()},
   cap(c){const V={p:1,n:3,b:3,r:5,q:9},G={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛'};let h=this.g.history({verbose:true}),mine=h.filter(m=>m.color==c&&m.captured),oth=h.filter(m=>m.color!=c&&m.captured);
     const d=mine.reduce((a,m)=>a+V[m.captured],0)-oth.reduce((a,m)=>a+V[m.captured],0);return mine.length?` · ${mine.map(m=>G[m.captured]).join('')}${d>0?' +'+d:''}`:''},
   clocks(){for(const c of['w','b']){const e=$('#clk-'+c);if(!e)continue;if(!this.tc){e.textContent='';continue}const ms=Math.max(0,this.clk[c]),s=ms/1000;e.textContent=s<20?s.toFixed(1):`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
       e.classList.toggle('run',!this.ended&&this.g.history().length>0&&this.g.turn()==c);e.classList.toggle('low',this.tc&&ms<10000&&!this.ended&&this.g.turn()==c&&this.g.history().length>0)}},
-  side(){return`<div class="card"><div class="stt" id="stt"></div><div class="row" style="margin-top:12px" id="ctl"></div></div><div class="card mv" id="mvl"></div>`},
+  side(){return`<div class="card"><div class="stt" id="stt"></div><div id="dr"></div><div class="row" style="margin-top:12px" id="ctl"></div></div><div class="card mv" id="mvl"></div>`},
   begin({mode,color,tc,opp,fen,lv}){this.leave();this.mode=mode;this.me=color;this.opp=opp||{};this.lv=lv||0;this.g=new Chess(fen);this.ended=null;this.tc=tc?tc.split('+').map((v,i)=>+v*(i?1000:60000)):null;this.inc=this.tc?this.tc[1]:0;
-    this.clk={w:this.tc?this.tc[0]:0,b:this.tc?this.tc[0]:0};this.stamp=0;this.pre=[];S.view='game';hdr();const V=$('#view');V.innerHTML=this.template(this.side());scrollTo(0,0);
+    this.clk={w:this.tc?this.tc[0]:0,b:this.tc?this.tc[0]:0};this.stamp=0;this.offered=false;S.view='game';hdr();const V=$('#view');V.innerHTML=this.template(this.side());scrollTo(0,0);
     Bd.flip=color=='b';Bd.mount($('#board'),this.g);Bd.ctrl={color,canMove:()=>this.canMove(),canPre:()=>this.canPre(),move:(a,b)=>this.tryMove(a,b),pre:(a,b)=>{Bd.pre.push({from:a,to:b})}};
     const my=this.myRating;this.bars();this.ctl();this.status();this.moves();Snd.start();clearInterval(this.timer);this.timer=setInterval(()=>this.tick(),100);
     if(mode=='bot')this.botTurn()},
-  startOnline(d){this.myRating=d.cat&&S.user?(S.user.ratings[d.cat].r+(S.user.ratings[d.cat].p?'?':'')):'';this.cat=d.cat;this.begin({mode:'online',color:d.color,tc:d.tc,opp:{name:d.opp.name,title:d.opp.title,rating:d.opp.rating}})},
-  startBot(o){this.myRating='';this.begin({mode:'bot',color:o.color,tc:o.tc,opp:{name:'Stockfish · '+t('lv'+o.lv),rating:null},lv:o.lv})},
+  startOnline(d){this.tcs=d.tc;this.myRating=d.cat&&S.user?S.user.ratings[d.cat].r+pv(S.user.ratings[d.cat].p):'';this.cat=d.cat;this.begin({mode:'online',color:d.color,tc:d.tc,opp:{name:d.opp.name,title:d.opp.title,rating:d.opp.rating}})},
+  startBot(o){this.myRating='';this.begin({mode:'bot',color:o.color,tc:o.tc,opp:{name:'Stockfish '+o.lv,rating:null},lv:o.lv})},
   canMove(){return !this.ended&&this.g.turn()==this.me&&!this.busy&&!['analysis'].includes(this.mode)},
   canPre(){return !this.ended&&this.g.turn()!=this.me&&this.mode!='puzzle'&&this.mode!='analysis'},
   tryMove(from,to){const m=this.g.moves({square:from,verbose:true}).find(m=>m.to==to);if(!m)return;
@@ -112,32 +113,41 @@ const Game={mode:null,g:null,me:'w',tc:null,inc:0,clk:{w:0,b:0},stamp:0,ended:nu
     Mv.after(mv);if(mine&&this.mode=='online')send({t:'move',m:{from:mv.from,to:mv.to,promotion:mv.promotion}});this.after(mv);return true},
   after(mv){Bd.render();this.bars();this.status();this.moves();
     if(this.mode=='bot'){const g=this.g;if(g.in_checkmate())return this.finish({reason:'mate',result:g.turn()==this.me?'loss':'win',local:true});if(g.in_stalemate()||g.in_draw())return this.finish({reason:'draw',result:'draw',local:true});this.botTurn()}
-    if(this.mode=='online'&&this.g.turn()==this.me&&Bd.pre.length){const p=Bd.pre.shift();setTimeout(()=>{if(this.ended)return;const mm=this.g.moves({square:p.from,verbose:true}).find(x=>x.to==p.to);if(mm)this.play({from:p.from,to:p.to,promotion:mm.promotion?'q':undefined},true);else{Bd.pre=[];Bd.render()}},40)}},
+    if((this.mode=='online'||this.mode=='bot')&&this.g.turn()==this.me&&Bd.pre.length){const p=Bd.pre.shift();setTimeout(()=>{if(this.ended)return;const mm=this.g.moves({square:p.from,verbose:true}).find(x=>x.to==p.to);if(mm)this.play({from:p.from,to:p.to,promotion:mm.promotion?'q':undefined},true);else{Bd.pre=[];Bd.render()}},40)}},
   remoteMove(d){if(this.mode!='online'||this.ended)return;if(this.tc&&this.g.history().length>=1){}const mv=this.g.move(d.m);if(!mv)return;this.clk=d.clk;this.stamp=Date.now();Mv.after(mv);this.after(mv)},
   syncClk(c){this.clk=c;this.stamp=Date.now();this.clocks()},
   botTurn(){if(this.ended||this.g.turn()==this.me)return;const k=this.gen,lv=BOT[this.lv-1],fen=this.g.fen(),t0=Date.now();this.status();
     Eng.ask(fen,lv).then(u=>{const wait=Math.max(0,350-(Date.now()-t0));setTimeout(()=>{if(k!=this.gen||this.ended)return;let m;
-      if(Math.random()<lv.rand){const a=this.g.moves({verbose:true});m=a[Math.random()*a.length|0]}else{m={from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]}}
+      m={from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]};
       if(this.g.turn()!=this.me)this.play({from:m.from,to:m.to,promotion:m.promotion||'q'})},wait)})},
   tick(){if(!this.tc||this.ended||this.g.history().length<1)return;const n=Date.now(),c=this.g.turn();this.clk[c]-=n-this.stamp;this.stamp=n;this.clocks();
     if(this.clk[c]<=0&&this.mode=='bot')this.finish({reason:'time',result:c==this.me?'loss':'win',local:true});
     if(this.tc&&this.clk[this.me]<10000&&this.clk[this.me]>9800&&this.g.turn()==this.me)Snd.low()},
-  ctl(){const bot=this.mode=='bot';$('#ctl').innerHTML=`<button class="btn" id="bres">${ic('flag')}${t('resign')}</button><button class="btn" id="bflip">${ic('flip')}${t('flip')}</button><button class="btn" id="bsnd">${ic(Snd.on?'vol':'mute')}</button>${bot?`<button class="btn" id="bnew">${t('newGame')}</button>`:''}`;
+  ctl(){const bot=this.mode=='bot';$('#ctl').innerHTML=`<button class="btn" id="bres">${ic('flag')}${t('resign')}</button><button class="btn" id="bdr">${t('drawOffer')}</button><button class="btn" id="bflip">${ic('flip')}${t('flip')}</button><button class="btn" id="bsnd">${ic(Snd.on?'vol':'mute')}</button>${bot?`<button class="btn" id="bnew">${t('newGame')}</button>`:''}`;
     $('#bres').onclick=()=>{if(this.ended)return;if(Date.now()-this.sure<3000){this.sure=0;this.resign()}else{this.sure=Date.now();$('#bres').lastChild.textContent=t('resignSure');setTimeout(()=>{const b=$('#bres');if(b)b.lastChild.textContent=t('resign')},3000)}};
-    $('#bflip').onclick=()=>{Bd.setFlip(!Bd.flip);this.bars()};$('#bsnd').onclick=()=>{Snd.on=!Snd.on;localStorage.snd=Snd.on?1:0;this.ctl()};if(bot)$('#bnew').onclick=()=>Bots.restart()},
+    $('#bdr').onclick=()=>this.offerDraw();$('#bflip').onclick=()=>{Bd.setFlip(!Bd.flip);this.bars()};$('#bsnd').onclick=()=>{Snd.on=!Snd.on;localStorage.snd=Snd.on?1:0;this.ctl()};if(bot)$('#bnew').onclick=()=>Bots.restart()},
   resign(){if(this.mode=='online')send({t:'end'});else this.finish({reason:'resign',result:'loss',local:true})},
   status(){const e=$('#stt');if(!e)return;e.textContent=this.ended?'':this.g.turn()==this.me?t('yourTurn'):(this.mode=='bot'?t('thinking'):t('theirTurn'))},
   moves(){const e=$('#mvl');if(!e)return;const h=this.g.history();e.innerHTML=h.map((m,i)=>(i%2?'':`<i>${i/2+1}.</i>`)+`<span>${m}</span>`).join('');e.scrollTop=1e6},
-  finish(d){if(this.ended)return;if(this.mode=='online'&&d.local&&!['disconnect'].includes(d.reason))return;this.ended=d;Bd.sel=null;Bd.pre=[];Bd.pf=null;Bd.render();this.clocks();this.status();if(d.reason!='abort')Snd.end();
+  finish(d){if(this.ended)return;if(this.mode=='online'&&d.local&&d.reason!='disconnect')return;this.ended=d;Bd.sel=null;Bd.pre=[];Bd.pf=null;const dr=$('#dr');if(dr)dr.innerHTML='';
     if(d.ratings&&S.user){S.user.ratings=d.ratings;S.user.title=d.title||'';hdr()}
-    const w=d.result=='win'?'win':d.result=='loss'?'loss':'draw',rb=d.delta!=null&&d.cat&&d.reason!='abort'?`<p class="${d.delta>=0?'up':'dn'}" style="font-weight:700;margin:8px 0">${t('ratingChange',{c:t(d.cat),d:(d.delta>=0?'+':'')+d.delta})}</p>`:'';
-    const r=$('#rs');r.className='res '+w;r.hidden=false;r.innerHTML=`<div><h2>${d.reason=='abort'?t('draw'):t(w)}</h2><p class="mu">${t('r_'+d.reason)}</p>${rb}
-    <button class="btn pri" id="rn">${this.mode=='online'?t('home'):t('newGame')}</button>${this.g.history().length>=2?`<button class="btn" id="ra">${ic('chart')}${t('analysis')}</button>`:''}<button class="btn" id="rc">${t('close')}</button></div>`;
-    $('#rn').onclick=()=>this.mode=='online'?go('home'):Bots.restart();const ra=$('#ra');if(ra)ra.onclick=()=>Review.fromGame();$('#rc').onclick=()=>r.hidden=true}};
+    const mate=d.reason=='mate';if(mate){const tt=this.g.turn();this.g.board().forEach((r,y)=>r.forEach((c,x)=>{if(c&&c.type=='k'&&c.color==tt)Bd.mateSq=F[x]+(8-y)}))}
+    Bd.render();this.clocks();this.status();if(d.reason!='abort')Snd.end();const k=this.gen;
+    if(mate){const r=$('#rs');r.className='res hash';r.hidden=false;r.innerHTML='<b>#</b>'}
+    setTimeout(()=>{if(k!=this.gen||this.ended!==d)return;this.dialog(d)},mate?3000:350)},
+  dialog(d){const w=d.result=='win'?'win':d.result=='loss'?'loss':'draw',online=this.mode=='online',r=$('#rs');if(!r)return;
+    const rb=d.delta!=null&&d.cat&&d.reason!='abort'?`<p class="${d.delta>=0?'up':'dn'}" style="font-weight:700;margin:8px 0">${t('ratingChange',{c:t(d.cat),d:(d.delta>=0?'+':'')+d.delta})}</p>`:'';
+    r.className='res '+w;r.hidden=false;r.innerHTML=`<div><h2>${d.reason=='abort'?t('draw'):t(w)}</h2><p class="mu">${t('r_'+d.reason)}</p>${rb}<button class="btn pri" id="rn">${online?t('newOpp'):t('rematch')}</button>${this.g.history().length>=2?`<button class="btn" id="ra">${ic('chart')}${t('analysis')}</button>`:''}<button class="btn" id="rm">${t('menu')}</button><button class="btn" id="rc">${t('close')}</button></div>`;
+    $('#rn').onclick=()=>{if(online){go('home');if(this.tcs)Search.start(this.tcs)}else Bots.restart()};const ra=$('#ra');if(ra)ra.onclick=()=>Review.fromGame();$('#rm').onclick=()=>go('home');$('#rc').onclick=()=>r.hidden=true},
+  offerDraw(){if(this.ended)return;if(this.mode=='online'){if(this.offered)return;this.offered=true;send({t:'draw'});return toast(t('drawSent'))}
+    if(this.mode!='bot'||this.g.turn()!=this.me)return;if(this.g.history().length<20)return toast(t('drawNo'));const k=this.gen;
+    Eng.ask(this.g.fen(),{skill:20,depth:10,ms:400}).then(()=>{if(k!=this.gen||this.ended)return;if(Eng.cp>=-30)this.finish({reason:'agreed',result:'draw',local:true});else toast(t('drawNo'))})},
+  drawAsk(){const e=$('#dr');if(!e||this.ended)return;e.innerHTML=`<div class="stt">${t('drawAsk')}</div><div class="row"><button class="btn pri sm" id="da">${t('accept')}</button><button class="btn sm" id="dn">${t('decline')}</button></div>`;
+    $('#da').onclick=()=>{send({t:'drawok'});e.innerHTML=''};$('#dn').onclick=()=>{send({t:'drawno'});e.innerHTML=''}}};
 const Mv={after(mv){Snd.move(!!mv.captured);if(Game.g&&Game.g.in_check())setTimeout(()=>Snd.check(),120)}};
 /* ---------- боты ---------- */
-const Bots={lv:3,col:'w',tc:'',show(V){V.innerHTML=`<h2>${t('botsTitle')}</h2><p class="mu" style="margin:4px 0 20px">${t('botNote')}</p><h3 style="margin-bottom:10px">${t('level')}</h3>
-  <div class="grid3">${LVL.map(i=>`<button class="lvc ${i==this.lv?'on':''}" data-lv="${i}"><b>${t('lv'+i)}</b><small>${t('lvd'+i)}</small></button>`).join('')}</div>
+const Bots={lv:3,col:'w',tc:'',show(V){V.innerHTML=`<h2>${t('botsTitle')}</h2><h3 style="margin:18px 0 10px">${t('level')}</h3>
+  <div class="grid4">${LVL.map(i=>`<button class="lvc ${i==this.lv?'on':''}" data-lv="${i}"><b>Stockfish ${i}</b></button>`).join('')}</div>
   <div class="row" style="margin-top:22px;gap:22px"><div><h3 style="margin-bottom:8px">${t('color')}</h3><div class="seg" id="sc">${[['w','white'],['b','black'],['r','random']].map(([v,k])=>`<button data-v="${v}" class="${v==this.col?'on':''}">${t(k)}</button>`).join('')}</div></div>
   <div><h3 style="margin-bottom:8px">${t('time')}</h3><div class="seg" id="st2">${['','1+0','3+0','3+2','5+0','10+0'].map(v=>`<button data-v="${v}" class="${v==this.tc?'on':''}">${v||t('noclock')}</button>`).join('')}</div></div></div>
   <button class="btn pri lg" id="bgo" style="margin-top:26px">${ic('cpu')}${t('start')}</button>`;
@@ -168,20 +178,19 @@ const Profile={show(V,name){name=name||(S.user&&S.user.name);if(!name){V.innerHT
   V.innerHTML=`<div class="card" id="pf"><span class="mu">${t('connecting')}</span></div>`;send({t:'user',name})},
   data(u){const V=$('#pf');if(!V)return;if(!u){V.textContent=t('notFound');return}const g=u.w+u.l+u.d,R=u.ratings;this.u=u;
     V.outerHTML=`<div class="card"><div class="row" style="gap:18px">${avatar(u.name,'xl')}<div><h2>${badge(u.title)}${esc(u.name)}</h2><div class="mu">${g} ${t('games').toLowerCase()}</div></div></div>
-    <div class="grid3" style="margin-top:20px">${['bullet','blitz','rapid'].map((c,i)=>`<div class="card stat" style="background:var(--p2)"><small>${ic(GROUPS[i][1])} ${t(c)}</small><b>${R[c].r}${R[c].p?'?':''}</b><small>${R[c].n} ${t('games').toLowerCase()}</small></div>`).join('')}</div>
-    <p class="mu" style="font-size:13px">${t('provisional')}</p>
+    <div class="grid3" style="margin-top:20px">${['bullet','blitz','rapid'].map((c,i)=>`<div class="card stat" style="background:var(--p2)"><small>${ic(GROUPS[i][1])} ${t(c)}</small><b>${R[c].r}${pv(R[c].p)}</b><small>${R[c].n} ${t('games').toLowerCase()}</small></div>`).join('')}</div>
     <div class="row" style="gap:32px;margin:14px 0"><div class="stat"><b>${u.w}</b><small>${t('wins')}</small></div><div class="stat"><b>${u.d}</b><small>${t('draws')}</small></div><div class="stat"><b>${u.l}</b><small>${t('losses')}</small></div><div class="stat"><b>${g?Math.round(u.w/g*100):0}%</b><small>${t('winrate')}</small></div></div>
     <h3 style="margin:22px 0 6px">${t('history')}</h3>${u.games.length?u.games.map((x,i)=>`<div class="hist"><span class="rs ${x.res=='w'?'up':x.res=='l'?'dn':''}">${x.res=='w'?'+':x.res=='l'?'−':'='}</span>${avatar(x.opp)}<span class="sp">${esc(x.opp)} <span class="mu">· ${x.tc}</span></span><span class="${x.d>=0?'up':'dn'}">${x.d>0?'+':''}${x.d}</span>${x.san?`<button class="btn sm" data-i="${i}">${t('replay')}</button>`:''}</div>`).join(''):`<p class="mu">${t('noGames')}</p>`}</div>`;
     $$('.hist button').forEach(b=>b.onclick=()=>Review.fromHistory(u.games[+b.dataset.i]))}};
 /* ---------- лидеры ---------- */
 const Leaders={cat:'all',lim:50,q:'',tm:null,show(V){V.innerHTML=`<h2>${t('leaders')}</h2><div class="row" style="margin:16px 0;gap:14px"><div class="seg" id="lc">${['all','bullet','blitz','rapid'].map(c=>`<button data-v="${c}" class="${c==this.cat?'on':''}">${t(c)}</button>`).join('')}</div>
-  <select class="sel" id="ll">${[[10,'top10'],[50,'top50'],[100,'top100'],[0,'allPlayers']].map(([v,k])=>`<option value="${v}" ${v==this.lim?'selected':''}>${t(k)}</option>`).join('')}</select>
-  <div class="field" style="margin:0;padding:0 10px;min-width:220px">${ic('search')}<input id="lq" placeholder="${t('searchPh')}" value="${esc(this.q)}"></div></div><div class="card tw" id="lt" style="padding:6px">${t('connecting')}</div><p class="mu" style="font-size:13px;margin-top:12px">${t('titlesNote')} ${t('provisional')}</p><div class="hint bad" id="ldb"></div>`;
-  $$('#lc button',V).forEach(b=>b.onclick=()=>{this.cat=b.dataset.v;$$('#lc button').forEach(x=>x.classList.toggle('on',x==b));this.ask()});$('#ll').onchange=e=>{this.lim=+e.target.value;this.ask()};
+  
+  <div class="field" style="margin:0;padding:0 10px;min-width:220px">${ic('search')}<input id="lq" placeholder="${t('searchPh')}" value="${esc(this.q)}"></div></div><div class="card tw" id="lt" style="padding:6px">${t('connecting')}</div>`;
+  $$('#lc button',V).forEach(b=>b.onclick=()=>{this.cat=b.dataset.v;$$('#lc button').forEach(x=>x.classList.toggle('on',x==b));this.ask()});
   $('#lq').oninput=e=>{this.q=e.target.value;clearTimeout(this.tm);this.tm=setTimeout(()=>this.ask(),250)};this.ask();clearInterval(this.iv);this.iv=setInterval(()=>{if(S.view=='leaders')this.ask();else clearInterval(this.iv)},15000)},
   ask(){send({t:'top',cat:this.cat,limit:this.lim,q:this.q.trim()})},
-  data(d){const e=$('#lt');if(!e||d.cat!=this.cat)return;$('#ldb').textContent=d.db?'':t('dbWarn');
-    e.innerHTML=d.list.length?`<table class="tbl"><thead><tr><th>${t('place')}</th><th>${t('player')}</th><th class="num">${t('rating')}</th><th class="num">${t('gamesCol')}</th><th class="num">${t('winsCol')}</th><th class="num">${t('wrCol')}</th><th class="num">${t('change')}</th></tr></thead><tbody>${d.list.map(r=>`<tr class="lk r${r.n<=3?r.n:''} ${S.user&&S.user.name==r.name?'me':''}" data-n="${esc(r.name)}"><td>${r.n}</td><td><div class="pl">${avatar(r.name)}<span>${badge(r.title)}${esc(r.name)}</span>${r.on?'<span class="dot"></span>':''}</div></td><td class="num"><b>${r.rating}${r.prov?'?':''}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.wr}%</td><td class="num ${r.delta>0?'up':r.delta<0?'dn':''}">${r.delta>0?'+':''}${r.delta}</td></tr>`).join('')}</tbody></table>`:`<p class="mu" style="padding:16px">${t('empty')}</p>`;
+  data(d){const e=$('#lt');if(!e||d.cat!=this.cat)return;
+    e.innerHTML=d.list.length?`<table class="tbl"><thead><tr><th>${t('place')}</th><th>${t('player')}</th><th class="num">${t('rating')}</th><th class="num">${t('gamesCol')}</th><th class="num">${t('winsCol')}</th><th class="num">${t('wrCol')}</th><th class="num">${t('change')}</th></tr></thead><tbody>${d.list.map(r=>`<tr class="lk r${r.n<=3?r.n:''} ${S.user&&S.user.name==r.name?'me':''}" data-n="${esc(r.name)}"><td>${r.n}</td><td><div class="pl">${avatar(r.name)}<span>${badge(r.title)}${esc(r.name)}</span>${r.on?'<span class="dot"></span>':''}</div></td><td class="num"><b>${r.rating}${pv(r.prov)}</b></td><td class="num">${r.games}</td><td class="num">${r.wins}</td><td class="num">${r.wr}%</td><td class="num ${r.delta>0?'up':r.delta<0?'dn':''}">${r.delta>0?'+':''}${r.delta}</td></tr>`).join('')}</tbody></table>`:`<p class="mu" style="padding:16px">${t('empty')}</p>`;
     $$('tr.lk',e).forEach(tr=>tr.onclick=()=>go('profile',tr.dataset.n))}};
 /* ---------- анализ ---------- */
 const Review={ev:null,i:0,fens:[],sans:[],mv:[],cls:null,color:'w',opp:'',timer:null,speed:1,
@@ -195,16 +204,16 @@ const Review={ev:null,i:0,fens:[],sans:[],mv:[],cls:null,color:'w',opp:'',timer:
     $('#mvl').onclick=e=>{const s=e.target.closest('[data-i]');if(s)this.show(+s.dataset.i)};$('#gr').onclick=e=>{const r=e.currentTarget.getBoundingClientRect();this.show(Math.round((e.clientX-r.left)/r.width*(this.fens.length-1)))};
     addEventListener('keydown',this.key);this.list();this.show(0);this.run()},
   key:e=>{if(S.view!='analysis')return removeEventListener('keydown',Review.key);if(e.key=='ArrowLeft')Review.show(Review.i-1);if(e.key=='ArrowRight')Review.show(Review.i+1)},
-  async run(){this.ev=null;this.cls=null;this.paint();let r;try{r=await Ana.run(this.fens,(n,m)=>{const e=$('#prg');if(e)e.textContent=t('analyzing',{n,m})})}catch(e){console.error('analysis',e);return}if(!r||S.view!='analysis')return;this.ev=r;try{this.cls=Ana.classify(r,this.mv)}catch(e){console.error('classify',e);return}$('#prg').textContent='';this.list();this.paint();this.show(this.i)},
+  async run(){this.ev=null;this.cls=null;this.paint();let r;try{r=await Ana.run(this.fens,(n,m)=>{const e=$('#prg');if(e)e.textContent=t('analyzing',{n,m})})}catch(e){console.error('analysis',e);return}if(!r||S.view!='analysis')return;this.ev=r;try{this.cls=Ana.classify(r,this.mv,this.fens)}catch(e){console.error('classify',e);return}$('#prg').textContent='';this.list();this.paint();this.show(this.i)},
   auto(){if(this.timer){clearInterval(this.timer);this.timer=null;$('#p2').innerHTML=ic('play');return}$('#p2').innerHTML=ic('pause');if(this.i>=this.fens.length-1)this.show(0);
     this.timer=setInterval(()=>{if(this.i>=this.fens.length-1||S.view!='analysis'){clearInterval(this.timer);this.timer=null;const b=$('#p2');if(b)b.innerHTML=ic('play');return}this.show(this.i+1)},this.speed*900)},
-  list(){const e=$('#mvl');if(!e)return;const Q={i:['?!','q-i'],m:['?','q-m'],b:['??','q-b']};e.innerHTML=`<i></i><span data-i="0" class="${this.i==0?'cur':''}" style="grid-column:2/4">${t('startPos')}</span>`+this.sans.map((s,j)=>{const q=this.cls&&Q[this.cls.q[j]];return(j%2?'':`<i>${j/2+1}.</i>`)+`<span data-i="${j+1}" class="${this.i==j+1?'cur':''}">${s}${q?` <b class="${q[1]}">${q[0]}</b>`:''}</span>`}).join('')},
+  list(){const e=$('#mvl');if(!e)return;const Q={br:['!!','q-br'],gr:['!','q-gr'],i:['?!','q-i'],m:['?','q-m'],b:['??','q-b']};e.innerHTML=`<i></i><span data-i="0" class="${this.i==0?'cur':''}" style="grid-column:2/4">${t('startPos')}</span>`+this.sans.map((s,j)=>{const q=this.cls&&Q[this.cls.q[j]];return(j%2?'':`<i>${j/2+1}.</i>`)+`<span data-i="${j+1}" class="${this.i==j+1?'cur':''}">${s}${q?` <b class="${q[1]}">${q[0]}</b>`:''}</span>`}).join('')},
   show(i){i=Math.max(0,Math.min(this.fens.length-1,i));this.i=i;const g=new Chess(this.fens[i]);Bd.g=g;const m=this.mv[i-1];Bd.lm=m?{from:m.from,to:m.to}:null;Bd.sel=null;Bd.user=[];
-    const e=this.ev&&this.ev[i],b=e&&e.lines[0]&&e.lines[0].pv[0];Bd.ext=b?[{from:b.slice(0,2),to:b.slice(2,4)}]:[];Bd.render();if(m)Mv.after(m);this.list();this.paint();const ml=$('#mvl'),cur=$('#mvl .cur');if(ml&&cur)ml.scrollTop=cur.offsetTop-ml.clientHeight/2},
+    const e=this.ev&&this.ev[i],b=e&&e.lines[0]&&e.lines[0].pv[0];Bd.ext=b?[{from:b.slice(0,2),to:b.slice(2,4)}]:[];const qq=this.cls&&m&&this.cls.q[i-1],BG={br:['!!','br'],gr:['!','gr'],best:['★','best'],i:['?!','qi'],m:['?','qm'],b:['??','qb']};Bd.badge=qq&&BG[qq]?{sq:m.to,sym:BG[qq][0],cls:BG[qq][1]}:null;Bd.render();if(m)Mv.after(m);this.list();this.paint();const ml=$('#mvl'),cur=$('#mvl .cur');if(ml&&cur)ml.scrollTop=cur.offsetTop-ml.clientHeight/2},
   paint(){const e=this.ev&&this.ev[this.i];if(!$('#eb'))return;const cp=e?e.cp:0,w=winPct(cp);$('#eb').style.width=w+'%';
-    const f=c=>Math.abs(c)>=9000?'M':(c/100>0?'+':'')+(c/100).toFixed(1);$('#et').textContent=e?`${t('evalGraph').split(' ')[0]}: ${f(cp)}`:'';
+    const f=c=>Math.abs(c)>=9000?'M':(c/100>0?'+':'')+(c/100).toFixed(1);$('#et').textContent=e?f(cp):'';
     const ln=$('#ln');ln.innerHTML=e&&e.lines.length?`<h3 style="margin-bottom:6px">${t('lines')}</h3>`+e.lines.map(l=>{const c=new Chess(this.fens[this.i]),out=[];for(const u of l.pv){const r=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});if(!r)break;out.push(r.san)}return`<div><b>${f(l.cp)}</b>${out.slice(0,5).join(' ')}</div>`}).join(''):'';
-    const sm=$('#sm');if(this.cls){const C=this.cls;sm.innerHTML=`<div class="row" style="gap:26px">${['w','b'].map(c=>`<div class="stat"><small>${t(c=='w'?'white':'black')}</small><b>${C.acc[c]==null?'—':C.acc[c]+'%'}</b><small>${t('inacc')} ${C.cnt[c].i} · ${t('mistakes')} ${C.cnt[c].m} · ${t('blunders')} ${C.cnt[c].b}</small></div>`).join('')}</div>`;
+    const sm=$('#sm');if(this.cls){const C=this.cls;sm.innerHTML=`<div class="row" style="gap:26px">${['w','b'].map(c=>`<div class="stat"><small>${t(c=='w'?'white':'black')}</small><b>${C.acc[c]==null?'—':C.acc[c]+'%'}</b><small>!! ${C.cnt[c].br} · ! ${C.cnt[c].gr} · ${t('inacc')} ${C.cnt[c].i} · ${t('mistakes')} ${C.cnt[c].m} · ${t('blunders')} ${C.cnt[c].b}</small></div>`).join('')}</div>`;
       const pts=this.ev.map((x,j)=>`${j/(this.ev.length-1||1)*200},${60-winPct(x.cp)*.6}`).join(' ');$('#gr').innerHTML=`<rect width="200" height="60" fill="#2a2f36"/><polygon points="0,60 ${pts} 200,60" fill="#e6e9ed" opacity=".85"/><line x1="0" x2="200" y1="30" y2="30" stroke="#8a94a0" stroke-width=".4"/><line x1="${this.i/(this.fens.length-1||1)*200}" x2="${this.i/(this.fens.length-1||1)*200}" y1="0" y2="60" stroke="#3b82f6" stroke-width="1.2"/>`}
     else if(sm)sm.innerHTML=`<div class="mu">${t('analyzing',{n:'…',m:this.fens.length})}</div>`}};
 /* ---------- старт ---------- */
